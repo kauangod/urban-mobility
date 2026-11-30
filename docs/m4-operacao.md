@@ -39,8 +39,8 @@ varia −21,4 % e −26,7 %, o tempo de viagem −13,4 % e −13,2 % e a velocid
 ficam dentro da faixa de plausibilidade definida na especificação. A vazão quase não muda (+0,22 % na manhã e +0,00 %
 na tarde), porque a demanda é a mesma nos dois cenários; o ganho está no tempo perdido por veículo, não no número de
 veículos atendidos. O maior ganho está em `xv_floriano`, onde o split fixo reservava verde à Rua XV de Novembro
-(atraso −51,0 %). Em `floriano_kennedy`, o nó mais carregado, a fila máxima sobe 12,4 % na manhã: o verde da Av. Mal.
-Floriano Peixoto encurta no plano de Webster e a prioridade BRT fica inibida em 7 das 10 janelas do pico. Para os
+(atraso −51,0 %). Em `floriano_kennedy`, o nó mais carregado, a fila máxima sobe 12,4 % na manhã: o ciclo ótimo de
+Webster cresce de 90 s para até 114,72 s (alongando o tempo de vermelho nos dois eixos) e a prioridade BRT fica inibida em 7 das 10 janelas do pico. Para os
 ônibus, o atraso médio no dia útil cai de 16,42 para 7,28 s (−55,7 %) e, no pico da manhã, de 19,40 para 14,07 s
 (−27,5 %), com 1.264,06 ônibus priorizados. No dia útil, o CO₂ varia −5,5 % (43.721,5 para 41.305,4 kg), CO e NOx −6,8 %
 e a energia dos elétricos +0,0 %. O L_eq médio dos nós varia de 69,06 para 68,20 dB(A) no pico da tarde (0,86 dB em
@@ -117,7 +117,7 @@ No To-Be o verde de ciclistas fica em 20 s, o dobro do mínimo de 10 s previsto 
 
 | Item no projeto | No mock |
 |-----------------|---------|
-| Controlador max-pressure decidido a cada fim de verde mínimo | plano de Webster por janela, sem laço passo a passo |
+| Controlador max-pressure decidido a cada fim de verde mínimo | nos KPIs, plano de Webster por janela; o max-pressure roda segundo a segundo só na comparação de controladores ([Arquitetura, seção 7.6](./arquitetura.md)), com fila por nó |
 | Extensão ou antecipação de verde por ônibus detectado | redução fixa de 60 % no atraso dos ônibus quando a prioridade está ativa |
 | Fila medida pelos laços | fila calculada pela fórmula de fila máxima da janela |
 | *Pedestrian recall* e detecção de ciclistas | verdes fixos maiores para pedestres e ciclistas |
@@ -277,7 +277,7 @@ Leitura:
 - **`kennedy_muricy`** fica inibida nas 4 janelas centrais do pico da manhã (07:00 h, 07:15 h, 07:30 h, 07:45 h),
   quando a fila da Alameda Dr. Muricy chega a 95,0 m, e fica ativa o pico da tarde inteiro.
 - **`floriano_kennedy`** é o caso difícil. A Av. Mal. Floriano Peixoto tem demanda alta (1.300 veíc/h por sentido na
-  hora-pico), o plano de Webster reduz o verde do eixo B e a fila transversal passa de 80 m em 7 das 10 janelas da
+  hora-pico); embora seu verde suba no plano de Webster (de 30 s para 46,05 s às 07:30 h), o ciclo cresce de 90 s para 114,72 s, alongando o tempo de vermelho (60 s → 68,7 s) e fazendo a fila transversal passar de 80 m em 7 das 10 janelas da
   manhã. Com a prioridade inibida, o atraso do ônibus nesse nó sobe de 19,40 para 23,21 s (+19,7 %) na média do pico.
   Na janela das 07:30 h, a espera do ônibus vai de 9,80 para 14,69 s (+49,9 %) em `controle.json`.
 
@@ -372,6 +372,35 @@ A redução média por nó, nos dois picos, é de 0,86 dB(A). No pico da manhã 
   premissa do modelo; sem medição de campo não é possível dizer se os valores absolutos correspondem ao Quadrilátero
   Central.
 
+### 6.4 Cenário extra: To-Be + ônibus elétricos
+
+A seção 6.3 mostra que o plano semafórico sozinho reduz pouco as emissões (−5,5 % de CO₂) e o ruído (menos de
+1 dB) e não tira nenhum nó de cima do limite da NBR 10151. O cenário extra testa a medida seguinte: **manter o
+tráfego e a sinalização do To-Be e trocar todos os ônibus a diesel por ônibus elétricos a bateria**. Fonte:
+`emissoes.json` (`cenarios.to_be_eletrico` e `eletrificacao`) e `ruido.json` (`leq_dba.to_be_eletrico`).
+
+| Indicador (dia útil) | As-Is | To-Be | To-Be + elétricos | Elétricos vs As-Is |
+|----------------------|-------|-------|-------------------|--------------------|
+| CO₂ no escapamento (kg) | 43.721 | 41.305 | 32.162 | −26,4 % |
+| CO₂ total, com a geração elétrica (kg) | 43.796 | 41.380 | 32.480 | −25,8 % |
+| NOx (kg) | 85,4 | 79,6 | 38,1 | −55,5 % |
+| PM2,5 (kg) | 2,37 | 2,21 | 1,43 | −39,6 % |
+| Energia elétrica (kWh) | 1.867 | 1.868 | 7.940 | +6.073 kWh |
+| L_eq médio dos nós, pico da tarde (dB(A)) | 69,1 | 68,2 | 67,1 | −1,9 dB |
+| Nós acima de 65 dB(A), pico da tarde | 8 de 8 | 8 de 8 | 8 de 8 | — |
+
+Hipóteses: a participação de ônibus na frota não muda; o CO₂ indireto usa um fator médio de 0,04 kg/kWh para a
+matriz elétrica brasileira (ordem de grandeza, majoritariamente renovável); no modelo de ruído os ônibus
+convertidos deixam de contar como pesados. Não inclui fabricação de baterias, custo de frota nem de recarga.
+
+**Leitura.** Os ônibus a diesel são 4 % dos veículos, mas respondem pela maior parte do NOx e por cerca de um
+quinto do CO₂; eletrificá-los corta quase quatro vezes mais CO₂ do que o semáforo (−9.143 kg contra −2.416 kg por dia). A
+eletrificação tira mais 1,1 dB do ruído, além dos 0,9 dB do semáforo, mas o limite de 65 dB(A) continua estourado em todos os nós: o ruído no Quadrilátero é
+dominado pelo volume de carros, e a medida que falta é reduzir fluxo (prioridade ao transporte coletivo e aos
+modais ativos), não só trocar a tecnologia dos veículos. A conclusão do projeto passa a ser: **o semáforo
+inteligente resolve tráfego; para o ambiente, ele precisa vir junto com a eletrificação da frota e com redução do
+volume de carros.**
+
 ## 7. Interpretação e trade-offs
 
 | Achado | Causa no modelo | Implicação |
@@ -379,7 +408,7 @@ A redução média por nó, nos dois picos, é de 0,86 dB(A). No pico da manhã 
 | Atraso, fila e tempo de viagem caem em quase todos os nós | o split passa a seguir a demanda de cada janela, em vez de um valor fixo | o ganho principal vem de dar verde a quem precisa, não da prioridade de ônibus |
 | O maior ganho está em `xv_floriano` (−51,0 % de atraso) | o split 39/39 do As-Is tratava a Rua XV de Novembro como igual à Av. Mal. Floriano Peixoto | onde o split fixo é mais desigual à demanda, o ganho é maior |
 | O menor ganho está em `kennedy_muricy` (−8,4 %) | dois eixos de demanda alta e prioridade inibida em 4 janelas | nós equilibrados têm pouca margem para redistribuir verde |
-| A fila sobe 12,4 % em `floriano_kennedy` na manhã | o verde do eixo Floriano encurta no plano de Webster | o KPI fila máxima não melhora em todo nó; a média da rede melhora |
+| A fila sobe 12,4 % em `floriano_kennedy` na manhã | o ciclo ótimo de Webster cresce (até 114,72 s), alongando o vermelho nos dois eixos | o KPI fila máxima não melhora em todo nó; a média da rede melhora |
 | O atraso do ônibus sobe 19,7 % em `floriano_kennedy` na manhã | prioridade inibida por fila transversal acima de 80 m em 7 janelas | a regra de inibição precisa ser revista para nós com via transversal carregada |
 | A vazão não muda | mesma demanda nos dois cenários e só uma aproximação limitada por capacidade | o benefício é tempo por veículo, não capacidade adicional |
 | A proporção de paradas sobe | ciclos mais curtos, mais trocas de fase por hora | efeito contrário às emissões, parcialmente compensado pelo atraso menor |
@@ -448,7 +477,8 @@ calibrada por nó e o ganho ambiental em ruído é marginal.
 | Prioridade | Trabalho | Resultado esperado |
 |------------|----------|--------------------|
 | Alta | Substituir os VPD ilustrativos por contagens do IPPUC e de campo | calibração GEH real |
-| Alta | Construir a rede no SUMO e implementar o max-pressure via TraCI | validação do controlador passo a passo, com filas entre interseções |
+| Alta | Construir a rede no SUMO e levar o max-pressure (já simulado por nó em `max_pressure.py`) para o TraCI | validação do controlador com filas e propagação entre interseções |
+| Alta | Avaliar a eletrificação dos ônibus com dados de operação da URBS | dimensionar frota, recarga e custo do cenário da seção 6.4 |
 | Alta | Rever a regra de inibição da prioridade BRT | menos inibições em `floriano_kennedy` sem degradar a via transversal |
 | Média | Ingerir a telemetria real dos ônibus da URBS | ETA real como entrada da prioridade |
 | Média | Medir L_eq e ruído residual nos nós de referência | calibrar o modelo acústico |
@@ -461,7 +491,7 @@ calibrada por nó e o ganho ambiental em ruído é marginal.
 |-----------------|-----------------------|----------------------------|-----------|
 | 1. Rigor técnico e calibração (30 %) | O modelo As-Is foi validado estatisticamente com o índice GEH? | A calibração é do [M2](./m2-cenario-base.md); aqui ela é a linha de base da comparação e sua limitação é declarada | `calibracao_geh.json`; pergunta 1 |
 | 1. Rigor técnico e calibração (30 %) | As premissas físicas correspondem a dados consolidados? | Premissas declaradas no M2; os fatores são ilustrativos e os limites ambientais estão na seção 6.3 | `emissoes.json`, `ruido.json` |
-| 2. Qualidade da solução (30 %) | Os algoritmos de controle gerenciam o fluxo dinamicamente? | O To-Be recalcula ciclo e split por janela; o controlador max-pressure está especificado no [M3](./m3-controle-e-sensoriamento.md) | seções 3 e 4; `controle.json` |
+| 2. Qualidade da solução (30 %) | Os algoritmos de controle gerenciam o fluxo dinamicamente? | O To-Be recalcula ciclo e split por janela; o max-pressure com prioridade BRT é executado segundo a segundo e comparado ao tempo fixo e ao Webster ([Arquitetura, seção 7.6](./arquitetura.md)) | seções 3 e 4; `controle.json`; `controle_simulado.json` |
 | 2. Qualidade da solução (30 %) | A arquitetura IoT/MQTT está estruturada corretamente? | Contrato de dados e tópicos na [Arquitetura](./arquitetura.md) e no M3 | `controle.json` → `topicos_mqtt` |
 | 2. Qualidade da solução (30 %) | Há integração e prioridade para transporte público e mobilidade ativa? | Resultado da prioridade BRT por nó e das esperas de pedestres e ciclistas, incluindo o caso em que a prioridade é inibida | seção 5; `brt.json` |
 | 3. Análise de impacto ambiental (20 %) | As provas de redução de CO₂, poeiras e ruído são sólidas? | Reduções quantificadas por pico e por dia, com as dependências do modelo e a leitura honesta do ruído | seção 6; `emissoes.json`, `ruido.json` |

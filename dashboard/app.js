@@ -114,12 +114,12 @@
 
   /* Posição de cada laço indutivo dentro da aproximação sensoriada. O payload não carrega essa
      informação (os campos são os do contrato); vem de pipeline/sensores.py: laços 1 e 2, um por
-     faixa, na linha de parada; laços 3 e 4, a ~50 m a montante. */
+     faixa, na linha de parada; laços 3 e 4, a ~80 m a montante (coincidindo com o limite de fila). */
   const POSICAO_LACO = {
     1: 'linha de parada',
     2: 'linha de parada',
-    3: '≈ 50 m a montante',
-    4: '≈ 50 m a montante',
+    3: '≈ 80 m a montante',
+    4: '≈ 80 m a montante',
   };
 
   /* ───────────────────────── Utilidades ───────────────────────── */
@@ -1591,6 +1591,129 @@
     );
   }
 
+  /* ───────────────────────── Controladores simulados segundo a segundo ───────────────────────── */
+
+  function montarControleSimulado() {
+    const sim = exigir(D.simulacao_controle, 'simulacao_controle');
+    const controladores = exigir(sim.controladores, 'simulacao_controle.controladores');
+    let pico = 'pico_tarde';
+    const segmento = montarSegmento($('controle-simulado-abas'), 'pico-controle', D.meta.janelas_pico.map((p) => ({ id: p.id, rotulo: p.nome.replace('Pico da ', '') })), (id) => {
+      pico = id;
+      desenhar();
+    });
+
+    function desenhar() {
+      segmento.marcar(pico);
+      const dados = exigir(sim.picos[pico], `simulacao_controle.picos.${pico}`);
+      const rede = (cid, chave) => numBruto(exigir(dados.rede[cid], `simulacao_controle.picos.${pico}.rede.${cid}`)[chave], chave);
+      const base = rede('tempo_fixo', 'atraso_medio_s');
+      const tabRede = $('controle-simulado-rede');
+      limpar(tabRede);
+      tabRede.append(
+        el('caption', { class: 'sr-only', text: 'Indicadores da rede por controlador' }),
+        el('thead', null, el('tr', null, th('Controlador', 'col'), th('Atraso médio (s/veíc)', 'col'), th('Atraso dos ônibus (s)', 'col'), th('Fila máxima média (m)', 'col'), th('Δ atraso vs tempo fixo', 'col'))),
+        el('tbody', null, controladores.map((c) => {
+          const a = rede(c.id, 'atraso_medio_s');
+          const d = variacao(base, a);
+          return el('tr', null,
+            th(el('span', { class: 'poluente', text: c.nome }), 'row'),
+            el('td', { class: 'num-celula', text: num(a, 1) }),
+            el('td', { class: 'num-celula', text: num(rede(c.id, 'atraso_onibus_s'), 1) }),
+            el('td', { class: 'num-celula', text: num(rede(c.id, 'fila_max_m'), 0) }),
+            td(el('span', { class: 'chip-local' }, c.id === 'tempo_fixo' ? chip('referência', 'neutro') : chip(pct(d), classeVariacao(d, true)))));
+        })),
+      );
+
+      const tabNos = $('controle-simulado-nos');
+      limpar(tabNos);
+      const nos = D.rede.nos.filter((n) => n.tipo === 'veicular').map((n) => n.id);
+      tabNos.append(
+        el('caption', { class: 'sr-only', text: 'Atraso médio por nó e por controlador' }),
+        el('thead', null, el('tr', null, th('Nó', 'col'), ...controladores.map((c) => th(c.nome, 'col')))),
+        el('tbody', null, nos.map((id) => {
+          const porNo = exigir(dados.nos[id], `simulacao_controle.picos.${pico}.nos.${id}`);
+          const valores = controladores.map((c) => numBruto(porNo[c.id].atraso_medio_s, `${id}.${c.id}`));
+          const menor = Math.min(...valores);
+          const maior = Math.max(...valores);
+          return el('tr', null,
+            th(ROTULO_NO[id].curto + (ROTULO_NO[id].referencia ? ` (${ROTULO_NO[id].referencia})` : ''), 'row'),
+            ...valores.map((v) => el('td', { class: `num-celula${v === menor ? ' td-melhor' : v === maior ? ' td-pior' : ''}`, text: num(v, 1) })));
+        })),
+      );
+    }
+    desenhar();
+  }
+
+  /* ───────────────────────── Ambiente: cenário extra com ônibus elétricos ───────────────────────── */
+
+  /* Estático: compara os totais do dia útil e o ruído do pico da tarde nos três cenários. */
+  function montarEletrificacao() {
+    const el_ = exigir(D.eletrificacao, 'eletrificacao');
+    const id = exigir(el_.id, 'eletrificacao.id');
+    const dia = (c) => janelaEmissao(c, 'dia');
+    const co2Total = (c) => numBruto(dia(c).co2_kg, 'co2_kg') + numBruto(exigir(dia(c).co2_indireto_kg, `emissoes.cenarios.${c}.dia.co2_indireto_kg`), 'co2_indireto_kg');
+    const nos = D.rede.nos.filter((n) => n.tipo === 'veicular').map((n) => n.id);
+    const leqMedio = (c) => nos.reduce((soma, n) => soma + leqNo(n, c, 'pico_tarde'), 0) / nos.length;
+    const limite = numBruto(D.ruido.limite_nbr10151_dba, 'ruido.limite_nbr10151_dba');
+    const acima = (c) => nos.filter((n) => leqNo(n, c, 'pico_tarde') > limite).length;
+    const cenarios = [
+      { id: 'as_is', rotulo: nomeCurtoCenario('as_is'), classe: 'td-cenario-as_is' },
+      { id: 'to_be', rotulo: nomeCurtoCenario('to_be'), classe: 'td-cenario-to_be' },
+      { id, rotulo: 'To-Be + elétricos', classe: 'td-cenario-eletrico' },
+    ];
+    const linhas = [
+      { rotulo: 'CO₂ no escapamento', unidade: 'kg/dia', casas: 0, valor: (c) => numBruto(dia(c).co2_kg, 'co2_kg') },
+      { rotulo: 'CO₂ total, com a geração elétrica', unidade: 'kg/dia', casas: 0, valor: co2Total },
+      { rotulo: 'NOx', unidade: 'kg/dia', casas: 1, valor: (c) => numBruto(dia(c).nox_kg, 'nox_kg') },
+      { rotulo: 'PM2,5', unidade: 'kg/dia', casas: 2, valor: (c) => numBruto(dia(c).pm25_kg, 'pm25_kg') },
+      { rotulo: 'PM10', unidade: 'kg/dia', casas: 2, valor: (c) => numBruto(dia(c).pm10_kg, 'pm10_kg') },
+      { rotulo: 'Energia elétrica', unidade: 'kWh/dia', casas: 0, valor: (c) => numBruto(dia(c).energia_kwh, 'energia_kwh'), neutro: true },
+      { rotulo: 'L_eq médio dos nós, pico da tarde', unidade: 'dB(A)', casas: 1, valor: leqMedio, db: true },
+      { rotulo: `Nós acima de ${num(limite, 0)} dB(A), pico da tarde`, unidade: `de ${nos.length}`, casas: 0, valor: acima, neutro: true },
+    ];
+
+    $('eletrificacao-desc').textContent = exigir(el_.descricao, 'eletrificacao.descricao');
+    const variacaoTexto = (l) => {
+      const a = l.valor('as_is');
+      const e = l.valor(id);
+      if (l.db) return chip(deltaDb(e - a), classeVariacao(e - a, true, 0.05), 'Variação contra o As-Is, em dB(A)');
+      if (l.neutro) return chip(`${e - a >= 0 ? '+' : ''}${num(e - a, l.casas)}`, 'neutro', 'Diferença contra o As-Is');
+      const d = variacao(a, e);
+      return chip(pct(d), classeVariacao(d, true), 'Variação contra o As-Is');
+    };
+
+    const tabela = $('eletrificacao-tabela');
+    tabela.append(
+      el('caption', { class: 'sr-only', text: 'Emissões, energia e ruído nos três cenários' }),
+      el('thead', null, el('tr', null, th('Indicador', 'col'), th('Unidade', 'col'),
+        ...cenarios.map((c) => el('th', { scope: 'col', class: `th-cenario ${c.classe}` }, c.rotulo)),
+        el('th', { scope: 'col', class: 'th-delta' }, 'Δ elétricos vs As-Is'))),
+      el('tbody', null, linhas.map((l) => el('tr', null,
+        th(el('span', { class: 'poluente', text: l.rotulo }), 'row'),
+        td(el('span', { class: 'v-un', text: l.unidade })),
+        ...cenarios.map((c) => el('td', { class: `num-celula ${c.classe}`, text: num(l.valor(c.id), l.casas) })),
+        td(el('span', { class: 'chip-local' }, variacaoTexto(l))),
+      ))),
+    );
+
+    const pctCo2 = variacao(co2Total('as_is'), co2Total(id));
+    const pctNox = variacao(dia('as_is').nox_kg, dia(id).nox_kg);
+    const leqE = leqMedio(id);
+    $('eletrificacao-resumo').append(
+      el('div', { class: 'ficha', role: 'listitem' },
+        el('span', { class: 'ficha-rotulo', text: 'CO₂ total do dia útil' }),
+        el('span', { class: 'ficha-valor' }, pct(pctCo2), el('span', { class: 'ficha-nota', text: `contra o As-Is (só semáforo: ${pct(variacao(co2Total('as_is'), co2Total('to_be')))})` }))),
+      el('div', { class: 'ficha', role: 'listitem' },
+        el('span', { class: 'ficha-rotulo', text: 'NOx do dia útil' }),
+        el('span', { class: 'ficha-valor' }, pct(pctNox), el('span', { class: 'ficha-nota', text: 'contra o As-Is; os ônibus a diesel dominam o NOx' }))),
+      el('div', { class: 'ficha', role: 'listitem' },
+        el('span', { class: 'ficha-rotulo', text: 'Ruído no pico da tarde' }),
+        el('span', { class: 'ficha-valor' }, `${num(leqMedio('as_is'), 1)} → ${num(leqE, 1)} dB(A)`,
+          el('span', { class: `ficha-nota${leqE > limite ? ' ficha-nota-critica' : ''}`, text: leqE > limite ? `ainda acima do limite de ${num(limite, 0)} dB(A) em ${acima(id)} de ${nos.length} nós` : 'dentro do limite' }))),
+    );
+    $('eletrificacao-hipoteses').append(...exigir(el_.hipoteses, 'eletrificacao.hipoteses').map((h) => el('li', { text: h })));
+  }
+
   let segmentoClasses = null;
 
   function montarClasses() {
@@ -1836,39 +1959,65 @@
     const id = noDaSimulacao();
     const janela = estado.janela;
     const c = faseNo(id);
-    const plano = planoNo(id, 'plano_tobe_pico');
     const reg = registroNo(janela, 'to_be', id);
+    const ciclo = Math.max(1, campoNo(reg, 'ciclo_s', janela, 'to_be', id));
+    const va = campoNo(reg, 'verde_a_s', janela, 'to_be', id);
+    const vb = campoNo(reg, 'verde_b_s', janela, 'to_be', id);
+    const entreverdes = Math.max(0, (ciclo - va - vb) / 2);
     const fila = campoNo(reg, 'fila_m', janela, 'to_be', id);
     const saturacao = campoNo(reg, 'x_grau_sat', janela, 'to_be', id);
     const faseA = exigir(c.fases.a, `controle.nos[${id}].fases.a`);
     const faseB = exigir(c.fases.b, `controle.nos[${id}].fases.b`);
     const segundo = simuladorControle ? simuladorControle.segundo : 0;
-    const ciclo = Math.max(1, plano.ciclo);
-    const dentro = segundo % ciclo;
-    const faseAtiva = dentro < plano.a ? 'a' : 'b';
-    const restante = faseAtiva === 'a' ? plano.a - dentro : ciclo - dentro;
-    const pressaoA = Math.max(0, fila * (faseAtiva === 'a' ? 1.15 : 0.85));
-    const pressaoB = Math.max(0, fila * (faseAtiva === 'b' ? 1.15 : 0.85));
-    const prioridade = c.onibus_priorizados_dia > 0 && id !== 'xv_floriano' && id !== 'muricy_perneta';
+    const dentro = segundo % Math.max(1, Math.round(ciclo));
+    let luzA, luzB, tituloFase, detalheFase, faseAtiva, fracA, fracB;
+    if (dentro < va) {
+      luzA = 'verde'; luzB = 'vermelha'; faseAtiva = 'a';
+      tituloFase = 'Fase A ativa';
+      detalheFase = `${faseA} · ${num(Math.max(0, va - dentro), 1)} s de verde restantes`;
+      const p = va > 0 ? dentro / va : 0;
+      fracA = 1 - 0.75 * p; fracB = 0.25 + 0.75 * p;
+    } else if (dentro < va + entreverdes) {
+      luzA = 'amarela'; luzB = 'vermelha'; faseAtiva = null;
+      tituloFase = 'Entreverdes (A → B)';
+      detalheFase = `amarelo + limpeza · ${num(Math.max(0, va + entreverdes - dentro), 1)} s restantes`;
+      fracA = 0.25; fracB = 1.0;
+    } else if (dentro < va + entreverdes + vb) {
+      luzA = 'vermelha'; luzB = 'verde'; faseAtiva = 'b';
+      tituloFase = 'Fase B ativa';
+      const decorridoB = dentro - va - entreverdes;
+      detalheFase = `${faseB} · ${num(Math.max(0, vb - decorridoB), 1)} s de verde restantes`;
+      const p = vb > 0 ? decorridoB / vb : 0;
+      fracA = 0.25 + 0.75 * p; fracB = 1 - 0.75 * p;
+    } else {
+      luzA = 'vermelha'; luzB = 'amarela'; faseAtiva = null;
+      tituloFase = 'Entreverdes (B → A)';
+      detalheFase = `amarelo + limpeza · ${num(Math.max(0, ciclo - dentro), 1)} s restantes`;
+      fracA = 1.0; fracB = 0.25;
+    }
+    const eqPico = (fila / 7.5) * 2;
+    const prioridade = c.onibus_priorizados_dia > 0 && NOS_CORREDOR.includes(id);
+    const pressaoA = Math.max(0, eqPico * fracA + (prioridade ? 2 : 0));
+    const pressaoB = Math.max(0, eqPico * fracB * (vb / Math.max(1, va)));
     limpar(painel);
     painel.append(
       el('div', { class: 'simulador-meta' },
         el('span', { class: 'tag tag-simulado', text: `Nó: ${ROTULO_NO[id].curto}` }),
-        el('span', { class: 'mono', text: `ciclo ${num(ciclo, 0)} s · t = ${num(dentro, 0)} s` }),
+        el('span', { class: 'mono', text: `ciclo ${num(ciclo, 0)} s (${num(va, 0)}/${num(vb, 0)} s + ${num(entreverdes * 2, 0)} s entreverdes) · t = ${num(dentro, 0)} s` }),
       ),
       el('div', { class: 'semaforo-linha' },
         el('div', { class: `semaforo ${faseAtiva === 'a' ? 'semaforo-a' : 'semaforo-b'}` },
-          el('span', { class: `luz ${faseAtiva === 'a' ? 'luz-verde' : 'luz-vermelha'}` }),
-          el('span', { class: `luz ${faseAtiva === 'b' ? 'luz-verde' : 'luz-vermelha'}` })),
+          el('span', { class: `luz luz-${luzA}` }),
+          el('span', { class: `luz luz-${luzB}` })),
         el('div', { class: 'semaforo-leitura' },
-          el('strong', { text: `Fase ${faseAtiva.toUpperCase()} ativa` }),
-          el('span', { text: `${faseAtiva === 'a' ? faseA : faseB} · ${num(Math.max(0, restante), 1)} s restantes` }),
+          el('strong', { text: tituloFase }),
+          el('span', { text: detalheFase }),
           el('span', { class: prioridade ? 'sim-prioridade ativa' : 'sim-prioridade', text: prioridade ? 'Prioridade BRT disponível' : 'Sem prioridade BRT nesta interseção' })),
       ),
       el('div', { class: 'pressao-grid' },
         el('div', { class: `pressao-card ${faseAtiva === 'a' ? 'ativa' : ''}` }, el('span', { text: 'Pressão A' }), el('strong', { text: `${num(pressaoA, 1)} veíc.-eq.` }), el('small', { text: faseA })),
         el('div', { class: `pressao-card ${faseAtiva === 'b' ? 'ativa' : ''}` }, el('span', { text: 'Pressão B' }), el('strong', { text: `${num(pressaoB, 1)} veíc.-eq.` }), el('small', { text: faseB })),
-        el('div', { class: 'pressao-card' }, el('span', { text: 'Fila medida' }), el('strong', { text: `${num(fila, 1)} m` }), el('small', { text: `saturação ${num(saturacao, 2)}` })),
+        el('div', { class: 'pressao-card' }, el('span', { text: 'Fila por faixa' }), el('strong', { text: `${num(fila, 1)} m` }), el('small', { text: `saturação ${num(saturacao, 2)}` })),
       ),
     );
   }
@@ -2114,56 +2263,6 @@
     );
   }
 
-  /* ───────────────────────── Marcos CDIO ───────────────────────── */
-
-  function montarMarcos() {
-    const lista = $('marcos-lista');
-    for (const [i, m] of D.marcos.entries()) {
-      const caminho = `marcos[${i}]`;
-      lista.append(el('li', { class: 'marco', style: `--i:${i}` },
-        el('div', { class: 'marco-cab' },
-          el('p', { class: 'marco-fase' }, el('span', { class: 'marco-id', text: exigir(m.id, `${caminho}.id`) }), ' · ', exigir(m.fase_cdio, `${caminho}.fase_cdio`)),
-          el('span', { class: 'tag tag-simulado', text: exigir(m.status, `${caminho}.status`) })),
-        el('h3', { class: 'marco-titulo', text: exigir(m.titulo, `${caminho}.titulo`) }),
-        el('p', { class: 'marco-rotulo', text: 'Objetivo' }),
-        el('p', { class: 'marco-texto', text: exigir(m.objetivo, `${caminho}.objetivo`) }),
-        el('p', { class: 'marco-rotulo', text: 'Atividades' }),
-        el('ul', { class: 'marco-lista' }, exigir(m.atividades, `${caminho}.atividades`).map((a, k) => el('li', { text: exigir(a, `${caminho}.atividades[${k}]`) }))),
-        el('p', { class: 'marco-rotulo', text: 'Entregável' }),
-        el('p', { class: 'marco-texto', text: exigir(m.entregavel, `${caminho}.entregavel`) }),
-        el('p', { class: 'marco-rotulo', text: 'Evidências' }),
-        el('dl', { class: 'marco-evidencias' }, exigir(m.evidencias, `${caminho}.evidencias`).flatMap((e, k) => [
-          el('dt', { text: exigir(e.rotulo, `${caminho}.evidencias[${k}].rotulo`) }),
-          el('dd', { class: 'mono', text: valorEvidencia(exigir(e.valor, `${caminho}.evidencias[${k}].valor`), `${caminho}.evidencias[${k}].valor`) }),
-        ])),
-        el('a', { class: 'marco-link', href: exigir(m.docs, `${caminho}.docs`), text: 'Abrir documento' }, el('span', { 'aria-hidden': 'true', text: ' ↗' })),
-      ));
-    }
-  }
-
-  /* Evidência numérica de um marco, sempre em pt-BR (vírgula decimal, ponto nos milhares, sinal −).
-     Um número mantém as casas decimais que traz; a string "a → b" de dois números é formatada
-     nas duas pontas (o pipeline a escreve com ponto), conservando as casas escritas ("20.0" → "20,0").
-     Outras strings passam como estão. */
-  function valorEvidencia(valor, caminho) {
-    if (typeof valor === 'number') return numExato(valor, caminho);
-    if (typeof valor === 'string') {
-      const m = /^(-?\d+(?:\.\d+)?)\s*→\s*(-?\d+(?:\.\d+)?)$/.exec(valor);
-      if (m) return `${numExato(Number(m[1]), caminho, m[1])} → ${numExato(Number(m[2]), caminho, m[2])}`;
-      return valor;
-    }
-    throw new Error(`Tipo inesperado em ${caminho}: ${typeof valor}`);
-  }
-
-  /* escrito: o número como veio no texto, quando a contagem de casas deve seguir o que está escrito. */
-  function numExato(valor, caminho, escrito = null) {
-    if (typeof valor !== 'number' || !Number.isFinite(valor)) throw new Error(`Número finito esperado em ${caminho}; recebido ${valor}.`);
-    // 15 algarismos significativos descartam o ruído da representação binária (26.55 → "26.55")
-    const texto = escrito !== null ? escrito : String(Math.abs(Number(valor.toPrecision(15))));
-    const casas = texto.includes('e') ? 6 : (texto.split('.')[1] || '').length;
-    return (valor < 0 ? '−' : '') + num(Math.abs(valor), casas);
-  }
-
   /* ───────────────────────── Arquitetura ───────────────────────── */
 
   function montarArquitetura() {
@@ -2374,8 +2473,10 @@
     mapa = criarMapa();
     montarSeries();
     montarBrt();
+    montarControleSimulado();
     montarClasses();
     montarRuido();
+    montarEletrificacao();
     montarSensores();
     montarCalibracao();
     montarArquitetura();
